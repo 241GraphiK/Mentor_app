@@ -56,7 +56,7 @@ DECLARE
   _user_id uuid := auth.uid();
   _duration integer;
   _session public.quiz_attempt_sessions%ROWTYPE;
-  _started_at timestamptz := clock_timestamp();
+  _started_at timestamptz;
   _expires_at timestamptz;
 BEGIN
   IF _user_id IS NULL THEN
