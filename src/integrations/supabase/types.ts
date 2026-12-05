@@ -963,8 +963,12 @@ export type Database = {
         }
         Returns: string
       }
+      start_quiz_attempt: {
+        Args: { _quiz_id: string }
+        Returns: Json
+      }
       submit_quiz_attempt: {
-        Args: { _answers: Json; _quiz_id: string }
+        Args: { _answers: Json; _quiz_id: string; _session_id: string }
         Returns: Json
       }
       award_xp: {
