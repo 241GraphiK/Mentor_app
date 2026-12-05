@@ -163,9 +163,8 @@ export default function QuizTakePage() {
       setAutoSubmitFailed(false);
     } catch (err: any) {
       toast.error(err.message || "Impossible d'enregistrer votre tentative.");
-      if (expiresAt !== null && expiresAt <= (Date.now() + serverOffset)) {
-        setAutoSubmitFailed(true);
-      }
+      // Keep a retry action available even if the learner is not on the last question.
+      setAutoSubmitFailed(true);
     } finally {
       setSaving(false);
     }
@@ -334,6 +333,17 @@ export default function QuizTakePage() {
             })}
           </div>
         </div>
+
+        {autoSubmitFailed && (
+          <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <p className="text-sm text-destructive">
+              L'enregistrement de votre tentative a échoué. Vérifiez votre connexion puis réessayez.
+            </p>
+            <Button onClick={() => { autoSubmitTriggered.current = true; void handleFinish(); }} disabled={saving}>
+              {saving ? "Enregistrement..." : "Réessayer l'enregistrement"}
+            </Button>
+          </div>
+        )}
 
         <div className="flex justify-between">
           <Button variant="outline" disabled={currentQ === 0} onClick={() => setCurrentQ(c => c - 1)}>Précédent</Button>
