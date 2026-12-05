@@ -98,7 +98,14 @@ export default function QuizTakePage() {
         if (error) throw error;
       });
       answerSaveQueues.current.set(questionId, nextSave);
-      void nextSave.catch(() => toast.error("La sauvegarde de votre réponse a échoué. Réessayez."));
+      void nextSave.catch(() => {
+        // Remove a failed queue entry so a later explicit retry can save the
+        // current answer instead of awaiting the same permanently rejected promise.
+        if (answerSaveQueues.current.get(questionId) === nextSave) {
+          answerSaveQueues.current.delete(questionId);
+        }
+        toast.error("La sauvegarde de votre réponse a échoué. Réessayez.");
+      });
     }
   };
 
