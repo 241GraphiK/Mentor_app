@@ -162,7 +162,7 @@ export default function QuizTakePage() {
       autoSubmitTriggered.current = true;
       void handleFinish();
     }
-  }, [started, sessionId, remainingSeconds, showResults, saving]);
+  }, [started, sessionId, remainingSeconds, showResults, saving, handleFinish]);
 
   if (loading) {
     return (
