@@ -49,7 +49,9 @@ export default function QuizTakePage() {
   const [expiresAt, setExpiresAt] = useState<number | null>(null);
   const [serverOffset, setServerOffset] = useState(0);
   const [remainingSeconds, setRemainingSeconds] = useState(0);
-  const [starting, setStarting] = useState(false);\n  const pendingAnswerSaves = useRef(new Set<Promise<void>>());\n  const autoSubmitTriggered = useRef(false);
+  const [starting, setStarting] = useState(false);
+  const pendingAnswerSaves = useRef(new Set<Promise<void>>());
+  const autoSubmitTriggered = useRef(false);
 
   useEffect(() => {
     const fetch = async () => {
@@ -108,7 +110,9 @@ export default function QuizTakePage() {
       if (!session?.sessionId || !session.expiresAt || !session.serverNow) throw new Error("Le serveur n'a pas créé la session.");
       const serverNow = new Date(session.serverNow).getTime();
       const deadline = new Date(session.expiresAt).getTime();
-      setSessionId(session.sessionId);\n      autoSubmitTriggered.current = false;\n      setAnswers(session.answers || {});
+      setSessionId(session.sessionId);
+      autoSubmitTriggered.current = false;
+      setAnswers(session.answers || {});
       setExpiresAt(deadline);
       setServerOffset(serverNow - Date.now());
       setRemainingSeconds(Math.max(0, Math.ceil((deadline - serverNow) / 1000)));
