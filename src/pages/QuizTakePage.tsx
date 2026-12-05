@@ -340,8 +340,8 @@ export default function QuizTakePage() {
           {currentQ < totalQ - 1 ? (
             <Button onClick={() => setCurrentQ(c => c + 1)}>Suivant</Button>
           ) : (
-            <Button onClick={handleFinish} disabled={saving}>
-              {saving ? "Enregistrement..." : remainingSeconds <= 0 ? "Temps écoulé" : "Terminer"}
+            <Button onClick={() => { autoSubmitTriggered.current = true; void handleFinish(); }} disabled={saving}>
+              {saving ? "Enregistrement..." : remainingSeconds <= 0 ? (autoSubmitFailed ? "Réessayer l'enregistrement" : "Temps écoulé") : "Terminer"}
             </Button>
           )}
         </div>
