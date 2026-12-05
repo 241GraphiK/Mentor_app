@@ -134,12 +134,14 @@ export default function QuizTakePage() {
     return () => window.clearInterval(timer);
   }, [started, expiresAt, serverOffset]);
 
-  const handleFinish = async () => {
+  const handleFinish = useCallback(async () => {
     if (!user || !quiz || !sessionId || saving) return;
     setSaving(true);
+    setAutoSubmitFailed(false);
     try {
-      await Promise.all([...pendingAnswerSaves.current]);
-      if (remainingSeconds > 0) {
+      await Promise.all([...answerSaveQueues.current.values()]);
+      const stillHasTime = expiresAt !== null && expiresAt > (Date.now() + serverOffset);
+      if (stillHasTime) {
         for (const [questionId, selected] of Object.entries(answers)) {
           const { error: saveError } = await supabase.rpc("save_quiz_attempt_answer", {
             _session_id: sessionId,
@@ -158,12 +160,16 @@ export default function QuizTakePage() {
       setResult(data as QuizResult);
       await refreshProfile();
       setShowResults(true);
+      setAutoSubmitFailed(false);
     } catch (err: any) {
       toast.error(err.message || "Impossible d'enregistrer votre tentative.");
+      if (expiresAt !== null && expiresAt <= (Date.now() + serverOffset)) {
+        setAutoSubmitFailed(true);
+      }
     } finally {
       setSaving(false);
     }
-  };
+  }, [user, quiz, sessionId, saving, expiresAt, serverOffset, answers, refreshProfile]);
 
   useEffect(() => {
     if (started && sessionId && remainingSeconds === 0 && !showResults && !saving && !autoSubmitTriggered.current) {
