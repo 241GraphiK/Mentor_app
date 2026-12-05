@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, Link } from "react-router-dom";
 import { ArrowLeft, Clock, CheckCircle2, XCircle, AlertCircle, Zap } from "lucide-react";
 import AppLayout from "@/components/layout/AppLayout";
@@ -50,7 +50,8 @@ export default function QuizTakePage() {
   const [serverOffset, setServerOffset] = useState(0);
   const [remainingSeconds, setRemainingSeconds] = useState(0);
   const [starting, setStarting] = useState(false);
-  const pendingAnswerSaves = useRef(new Set<Promise<void>>());
+  const [autoSubmitFailed, setAutoSubmitFailed] = useState(false);
+  const answerSaveQueues = useRef(new Map<string, Promise<void>>());
   const autoSubmitTriggered = useRef(false);
 
   useEffect(() => {
