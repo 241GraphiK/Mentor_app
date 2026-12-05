@@ -88,16 +88,17 @@ export default function QuizTakePage() {
     setAnswers(nextAnswers);
 
     if (sessionId) {
-      const pending = supabase.rpc("save_quiz_attempt_answer", {
-        _session_id: sessionId,
-        _question_id: questionId,
-        _selected_indices: selected,
-      }).then(({ error }) => {
-        if (error) toast.error("La sauvegarde de votre réponse a échoué. Réessayez.");
-      }).finally(() => {
-        pendingAnswerSaves.current.delete(pending);
+      const previousSave = answerSaveQueues.current.get(questionId) || Promise.resolve();
+      const nextSave = previousSave.catch(() => undefined).then(async () => {
+        const { error } = await supabase.rpc("save_quiz_attempt_answer", {
+          _session_id: sessionId,
+          _question_id: questionId,
+          _selected_indices: selected,
+        });
+        if (error) throw error;
       });
-      pendingAnswerSaves.current.add(pending);
+      answerSaveQueues.current.set(questionId, nextSave);
+      void nextSave.catch(() => toast.error("La sauvegarde de votre réponse a échoué. Réessayez."));
     }
   };
 
@@ -113,6 +114,8 @@ export default function QuizTakePage() {
       const deadline = new Date(session.expiresAt).getTime();
       setSessionId(session.sessionId);
       autoSubmitTriggered.current = false;
+      setAutoSubmitFailed(false);
+      answerSaveQueues.current.clear();
       setAnswers(session.answers || {});
       setExpiresAt(deadline);
       setServerOffset(serverNow - Date.now());
