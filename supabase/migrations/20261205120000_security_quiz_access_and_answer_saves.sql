@@ -81,12 +81,12 @@ BEGIN
 
   -- Serialize session creation for this learner and quiz; resume an active session.
   PERFORM pg_advisory_xact_lock(hashtextextended(_user_id::text || ':' || _quiz_id::text, 0));
+  _started_at := clock_timestamp();
   SELECT * INTO _session
   FROM public.quiz_attempt_sessions
   WHERE quiz_id = _quiz_id
     AND user_id = _user_id
     AND submitted_at IS NULL
-    AND expires_at > clock_timestamp()
   ORDER BY started_at DESC
   LIMIT 1
   FOR UPDATE;
@@ -219,9 +219,8 @@ BEGIN
   IF _session.submitted_at IS NOT NULL THEN
     RAISE EXCEPTION 'Attempt already submitted' USING ERRCODE = '22023';
   END IF;
-  IF _now > _session.expires_at THEN
-    RAISE EXCEPTION 'Time limit exceeded; answers were not accepted' USING ERRCODE = '22023';
-  END IF;
+  -- The answer-save RPC rejects edits after expiry. Submission can therefore
+  -- grade only the answers already persisted when the deadline was reached.
   IF NOT public.can_access_quiz(_quiz_id, _user_id) THEN
     RAISE EXCEPTION 'Quiz access is no longer authorized' USING ERRCODE = '42501';
   END IF;
