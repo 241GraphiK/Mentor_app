@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useParams, Link } from "react-router-dom";
 import { ArrowLeft, Clock, CheckCircle2, XCircle, AlertCircle, Zap } from "lucide-react";
 import AppLayout from "@/components/layout/AppLayout";
@@ -49,7 +49,7 @@ export default function QuizTakePage() {
   const [expiresAt, setExpiresAt] = useState<number | null>(null);
   const [serverOffset, setServerOffset] = useState(0);
   const [remainingSeconds, setRemainingSeconds] = useState(0);
-  const [starting, setStarting] = useState(false);
+  const [starting, setStarting] = useState(false);\n  const pendingAnswerSaves = useRef(new Set<Promise<void>>());
 
   useEffect(() => {
     const fetch = async () => {
@@ -75,11 +75,27 @@ export default function QuizTakePage() {
   const progress = totalQ > 0 ? ((currentQ + 1) / totalQ) * 100 : 0;
 
   const toggleAnswer = (questionId: string, optionIndex: number, type: string) => {
-    setAnswers(prev => {
-      const current = prev[questionId] || [];
-      if (type === "single") return { ...prev, [questionId]: [optionIndex] };
-      return { ...prev, [questionId]: current.includes(optionIndex) ? current.filter(x => x !== optionIndex) : [...current, optionIndex] };
-    });
+    const current = answers[questionId] || [];
+    const selected = type === "single"
+      ? [optionIndex]
+      : current.includes(optionIndex)
+        ? current.filter(x => x !== optionIndex)
+        : [...current, optionIndex];
+    const nextAnswers = { ...answers, [questionId]: selected };
+    setAnswers(nextAnswers);
+
+    if (sessionId) {
+      const pending = supabase.rpc("save_quiz_attempt_answer", {
+        _session_id: sessionId,
+        _question_id: questionId,
+        _selected_indices: selected,
+      }).then(({ error }) => {
+        if (error) toast.error("La sauvegarde de votre réponse a échoué. Réessayez.");
+      }).finally(() => {
+        pendingAnswerSaves.current.delete(pending);
+      });
+      pendingAnswerSaves.current.add(pending);
+    }
   };
 
   const startAttempt = async () => {
@@ -88,11 +104,11 @@ export default function QuizTakePage() {
     try {
       const { data, error } = await supabase.rpc("start_quiz_attempt", { _quiz_id: quiz.id });
       if (error) throw error;
-      const session = data as { sessionId: string; expiresAt: string; serverNow: string };
+      const session = data as { sessionId: string; expiresAt: string; serverNow: string; answers?: Record<string, number[]> };
       if (!session?.sessionId || !session.expiresAt || !session.serverNow) throw new Error("Le serveur n'a pas créé la session.");
       const serverNow = new Date(session.serverNow).getTime();
       const deadline = new Date(session.expiresAt).getTime();
-      setSessionId(session.sessionId);
+      setSessionId(session.sessionId);\n      setAnswers(session.answers || {});
       setExpiresAt(deadline);
       setServerOffset(serverNow - Date.now());
       setRemainingSeconds(Math.max(0, Math.ceil((deadline - serverNow) / 1000)));
@@ -114,9 +130,17 @@ export default function QuizTakePage() {
     if (!user || !quiz || !sessionId || saving) return;
     setSaving(true);
     try {
+      await Promise.all([...pendingAnswerSaves.current]);
+      for (const [questionId, selected] of Object.entries(answers)) {
+        const { error: saveError } = await supabase.rpc("save_quiz_attempt_answer", {
+          _session_id: sessionId,
+          _question_id: questionId,
+          _selected_indices: selected,
+        });
+        if (saveError) throw saveError;
+      }
       const { data, error } = await supabase.rpc("submit_quiz_attempt", {
         _quiz_id: quiz.id,
-        _answers: answers,
         _session_id: sessionId,
       });
       if (error) throw error;
