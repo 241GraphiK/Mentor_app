@@ -49,7 +49,7 @@ export default function QuizTakePage() {
   const [expiresAt, setExpiresAt] = useState<number | null>(null);
   const [serverOffset, setServerOffset] = useState(0);
   const [remainingSeconds, setRemainingSeconds] = useState(0);
-  const [starting, setStarting] = useState(false);\n  const pendingAnswerSaves = useRef(new Set<Promise<void>>());
+  const [starting, setStarting] = useState(false);\n  const pendingAnswerSaves = useRef(new Set<Promise<void>>());\n  const autoSubmitTriggered = useRef(false);
 
   useEffect(() => {
     const fetch = async () => {
@@ -108,7 +108,7 @@ export default function QuizTakePage() {
       if (!session?.sessionId || !session.expiresAt || !session.serverNow) throw new Error("Le serveur n'a pas créé la session.");
       const serverNow = new Date(session.serverNow).getTime();
       const deadline = new Date(session.expiresAt).getTime();
-      setSessionId(session.sessionId);\n      setAnswers(session.answers || {});
+      setSessionId(session.sessionId);\n      autoSubmitTriggered.current = false;\n      setAnswers(session.answers || {});
       setExpiresAt(deadline);
       setServerOffset(serverNow - Date.now());
       setRemainingSeconds(Math.max(0, Math.ceil((deadline - serverNow) / 1000)));
@@ -131,13 +131,15 @@ export default function QuizTakePage() {
     setSaving(true);
     try {
       await Promise.all([...pendingAnswerSaves.current]);
-      for (const [questionId, selected] of Object.entries(answers)) {
-        const { error: saveError } = await supabase.rpc("save_quiz_attempt_answer", {
-          _session_id: sessionId,
-          _question_id: questionId,
-          _selected_indices: selected,
-        });
-        if (saveError) throw saveError;
+      if (remainingSeconds > 0) {
+        for (const [questionId, selected] of Object.entries(answers)) {
+          const { error: saveError } = await supabase.rpc("save_quiz_attempt_answer", {
+            _session_id: sessionId,
+            _question_id: questionId,
+            _selected_indices: selected,
+          });
+          if (saveError) throw saveError;
+        }
       }
       const { data, error } = await supabase.rpc("submit_quiz_attempt", {
         _quiz_id: quiz.id,
@@ -154,6 +156,13 @@ export default function QuizTakePage() {
       setSaving(false);
     }
   };
+
+  useEffect(() => {
+    if (started && sessionId && remainingSeconds === 0 && !showResults && !saving && !autoSubmitTriggered.current) {
+      autoSubmitTriggered.current = true;
+      void handleFinish();
+    }
+  }, [started, sessionId, remainingSeconds, showResults, saving]);
 
   if (loading) {
     return (
@@ -317,7 +326,7 @@ export default function QuizTakePage() {
           {currentQ < totalQ - 1 ? (
             <Button onClick={() => setCurrentQ(c => c + 1)}>Suivant</Button>
           ) : (
-            <Button onClick={handleFinish} disabled={saving || remainingSeconds <= 0}>
+            <Button onClick={handleFinish} disabled={saving}>
               {saving ? "Enregistrement..." : remainingSeconds <= 0 ? "Temps écoulé" : "Terminer"}
             </Button>
           )}
