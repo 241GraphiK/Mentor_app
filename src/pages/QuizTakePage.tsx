@@ -165,9 +165,15 @@ export default function QuizTakePage() {
       if (error) throw error;
       if (!data) throw new Error("Le serveur n'a retourné aucun résultat.");
       setResult(data as QuizResult);
-      await refreshProfile();
       setShowResults(true);
       setAutoSubmitFailed(false);
+      // A profile refresh must not hide a quiz result already committed by
+      // the server or make the learner retry an already-submitted attempt.
+      try {
+        await refreshProfile();
+      } catch {
+        toast.error("Résultat enregistré. Le profil n'a pas pu être actualisé.");
+      }
     } catch (err: any) {
       toast.error(err.message || "Impossible d'enregistrer votre tentative.");
       // Keep a retry action available even if the learner is not on the last question.
