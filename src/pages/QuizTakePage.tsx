@@ -45,6 +45,11 @@ export default function QuizTakePage() {
   const [showResults, setShowResults] = useState(false);
   const [result, setResult] = useState<QuizResult | null>(null);
   const [saving, setSaving] = useState(false);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [expiresAt, setExpiresAt] = useState<number | null>(null);
+  const [serverOffset, setServerOffset] = useState(0);
+  const [remainingSeconds, setRemainingSeconds] = useState(0);
+  const [starting, setStarting] = useState(false);
 
   useEffect(() => {
     const fetch = async () => {
@@ -77,13 +82,42 @@ export default function QuizTakePage() {
     });
   };
 
+  const startAttempt = async () => {
+    if (!user || !quiz || starting) return;
+    setStarting(true);
+    try {
+      const { data, error } = await supabase.rpc("start_quiz_attempt", { _quiz_id: quiz.id });
+      if (error) throw error;
+      const session = data as { sessionId: string; expiresAt: string; serverNow: string };
+      if (!session?.sessionId || !session.expiresAt || !session.serverNow) throw new Error("Le serveur n'a pas créé la session.");
+      const serverNow = new Date(session.serverNow).getTime();
+      const deadline = new Date(session.expiresAt).getTime();
+      setSessionId(session.sessionId);
+      setExpiresAt(deadline);
+      setServerOffset(serverNow - Date.now());
+      setRemainingSeconds(Math.max(0, Math.ceil((deadline - serverNow) / 1000)));
+      setStarted(true);
+    } catch (err: any) {
+      toast.error(err.message || "Impossible de démarrer ce QCM.");
+    } finally { setStarting(false); }
+  };
+
+  useEffect(() => {
+    if (!started || !expiresAt) return;
+    const tick = () => setRemainingSeconds(Math.max(0, Math.ceil((expiresAt - (Date.now() + serverOffset)) / 1000)));
+    tick();
+    const timer = window.setInterval(tick, 500);
+    return () => window.clearInterval(timer);
+  }, [started, expiresAt, serverOffset]);
+
   const handleFinish = async () => {
-    if (!user || !quiz || saving) return;
+    if (!user || !quiz || !sessionId || saving) return;
     setSaving(true);
     try {
       const { data, error } = await supabase.rpc("submit_quiz_attempt", {
         _quiz_id: quiz.id,
         _answers: answers,
+        _session_id: sessionId,
       });
       if (error) throw error;
       if (!data) throw new Error("Le serveur n'a retourné aucun résultat.");
@@ -139,7 +173,7 @@ export default function QuizTakePage() {
               </span>
             </div>
             {totalQ > 0 ? (
-              <Button size="lg" onClick={() => setStarted(true)}>Commencer le QCM</Button>
+              <Button size="lg" onClick={startAttempt} disabled={starting}>{starting ? "Préparation..." : "Commencer le QCM"}</Button>
             ) : (
               <p className="text-muted-foreground">Ce QCM n'a pas encore de questions.</p>
             )}
@@ -216,7 +250,7 @@ export default function QuizTakePage() {
       <div className="max-w-2xl mx-auto space-y-6 animate-fade-in">
         <div className="flex items-center justify-between">
           <p className="text-sm text-muted-foreground">Question {currentQ + 1}/{totalQ}</p>
-          <p className="text-sm text-muted-foreground flex items-center gap-1"><Clock className="w-4 h-4" /> {quiz.duration} min</p>
+          <p className={cn("text-sm flex items-center gap-1 font-semibold", remainingSeconds <= 60 ? "text-destructive" : "text-muted-foreground")}><Clock className="w-4 h-4" /> {Math.floor(remainingSeconds / 60).toString().padStart(2,"0")}:{(remainingSeconds % 60).toString().padStart(2,"0")}</p>
         </div>
         <Progress value={progress} className="h-2" />
 
@@ -259,8 +293,8 @@ export default function QuizTakePage() {
           {currentQ < totalQ - 1 ? (
             <Button onClick={() => setCurrentQ(c => c + 1)}>Suivant</Button>
           ) : (
-            <Button onClick={handleFinish} disabled={saving}>
-              {saving ? "Enregistrement..." : "Terminer"}
+            <Button onClick={handleFinish} disabled={saving || remainingSeconds <= 0}>
+              {saving ? "Enregistrement..." : remainingSeconds <= 0 ? "Temps écoulé" : "Terminer"}
             </Button>
           )}
         </div>
