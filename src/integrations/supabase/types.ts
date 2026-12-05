@@ -963,8 +963,20 @@ export type Database = {
         }
         Returns: string
       }
+      can_access_quiz: {
+        Args: { _quiz_id: string; _user_id: string }
+        Returns: boolean
+      }
+      save_quiz_attempt_answer: {
+        Args: { _question_id: string; _selected_indices: Json; _session_id: string }
+        Returns: undefined
+      }
+      start_quiz_attempt: {
+        Args: { _quiz_id: string }
+        Returns: Json
+      }
       submit_quiz_attempt: {
-        Args: { _answers: Json; _quiz_id: string }
+        Args: { _quiz_id: string; _session_id: string }
         Returns: Json
       }
       award_xp: {

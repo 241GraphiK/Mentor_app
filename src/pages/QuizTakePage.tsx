@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, Link } from "react-router-dom";
 import { ArrowLeft, Clock, CheckCircle2, XCircle, AlertCircle, Zap } from "lucide-react";
 import AppLayout from "@/components/layout/AppLayout";
@@ -45,6 +45,14 @@ export default function QuizTakePage() {
   const [showResults, setShowResults] = useState(false);
   const [result, setResult] = useState<QuizResult | null>(null);
   const [saving, setSaving] = useState(false);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [expiresAt, setExpiresAt] = useState<number | null>(null);
+  const [serverOffset, setServerOffset] = useState(0);
+  const [remainingSeconds, setRemainingSeconds] = useState(0);
+  const [starting, setStarting] = useState(false);
+  const [autoSubmitFailed, setAutoSubmitFailed] = useState(false);
+  const answerSaveQueues = useRef(new Map<string, Promise<void>>());
+  const autoSubmitTriggered = useRef(false);
 
   useEffect(() => {
     const fetch = async () => {
@@ -70,32 +78,117 @@ export default function QuizTakePage() {
   const progress = totalQ > 0 ? ((currentQ + 1) / totalQ) * 100 : 0;
 
   const toggleAnswer = (questionId: string, optionIndex: number, type: string) => {
-    setAnswers(prev => {
-      const current = prev[questionId] || [];
-      if (type === "single") return { ...prev, [questionId]: [optionIndex] };
-      return { ...prev, [questionId]: current.includes(optionIndex) ? current.filter(x => x !== optionIndex) : [...current, optionIndex] };
-    });
+    const current = answers[questionId] || [];
+    const selected = type === "single"
+      ? [optionIndex]
+      : current.includes(optionIndex)
+        ? current.filter(x => x !== optionIndex)
+        : [...current, optionIndex];
+    const nextAnswers = { ...answers, [questionId]: selected };
+    setAnswers(nextAnswers);
+
+    if (sessionId) {
+      const previousSave = answerSaveQueues.current.get(questionId) || Promise.resolve();
+      const nextSave = previousSave.catch(() => undefined).then(async () => {
+        const { error } = await supabase.rpc("save_quiz_attempt_answer", {
+          _session_id: sessionId,
+          _question_id: questionId,
+          _selected_indices: selected,
+        });
+        if (error) throw error;
+      });
+      answerSaveQueues.current.set(questionId, nextSave);
+      void nextSave.catch(() => {
+        // Remove a failed queue entry so a later explicit retry can save the
+        // current answer instead of awaiting the same permanently rejected promise.
+        if (answerSaveQueues.current.get(questionId) === nextSave) {
+          answerSaveQueues.current.delete(questionId);
+        }
+        toast.error("La sauvegarde de votre réponse a échoué. Réessayez.");
+      });
+    }
   };
 
-  const handleFinish = async () => {
-    if (!user || !quiz || saving) return;
-    setSaving(true);
+  const startAttempt = async () => {
+    if (!user || !quiz || starting) return;
+    setStarting(true);
     try {
+      const { data, error } = await supabase.rpc("start_quiz_attempt", { _quiz_id: quiz.id });
+      if (error) throw error;
+      const session = data as { sessionId: string; expiresAt: string; serverNow: string; answers?: Record<string, number[]> };
+      if (!session?.sessionId || !session.expiresAt || !session.serverNow) throw new Error("Le serveur n'a pas créé la session.");
+      const serverNow = new Date(session.serverNow).getTime();
+      const deadline = new Date(session.expiresAt).getTime();
+      setSessionId(session.sessionId);
+      autoSubmitTriggered.current = false;
+      setAutoSubmitFailed(false);
+      answerSaveQueues.current.clear();
+      setAnswers(session.answers || {});
+      setExpiresAt(deadline);
+      setServerOffset(serverNow - Date.now());
+      setRemainingSeconds(Math.max(0, Math.ceil((deadline - serverNow) / 1000)));
+      setStarted(true);
+    } catch (err: any) {
+      toast.error(err.message || "Impossible de démarrer ce QCM.");
+    } finally { setStarting(false); }
+  };
+
+  useEffect(() => {
+    if (!started || !expiresAt) return;
+    const tick = () => setRemainingSeconds(Math.max(0, Math.ceil((expiresAt - (Date.now() + serverOffset)) / 1000)));
+    tick();
+    const timer = window.setInterval(tick, 500);
+    return () => window.clearInterval(timer);
+  }, [started, expiresAt, serverOffset]);
+
+  const handleFinish = useCallback(async () => {
+    if (!user || !quiz || !sessionId || saving) return;
+    setSaving(true);
+    setAutoSubmitFailed(false);
+    try {
+      await Promise.all([...answerSaveQueues.current.values()]);
+      const stillHasTime = expiresAt !== null && expiresAt > (Date.now() + serverOffset);
+      if (stillHasTime) {
+        for (const [questionId, selected] of Object.entries(answers)) {
+          const { error: saveError } = await supabase.rpc("save_quiz_attempt_answer", {
+            _session_id: sessionId,
+            _question_id: questionId,
+            _selected_indices: selected,
+          });
+          if (saveError) throw saveError;
+        }
+      }
       const { data, error } = await supabase.rpc("submit_quiz_attempt", {
         _quiz_id: quiz.id,
-        _answers: answers,
+        _session_id: sessionId,
       });
       if (error) throw error;
       if (!data) throw new Error("Le serveur n'a retourné aucun résultat.");
       setResult(data as QuizResult);
-      await refreshProfile();
       setShowResults(true);
+      setAutoSubmitFailed(false);
+      // A profile refresh must not hide a quiz result already committed by
+      // the server or make the learner retry an already-submitted attempt.
+      try {
+        await refreshProfile();
+      } catch {
+        toast.error("Résultat enregistré. Le profil n'a pas pu être actualisé.");
+      }
     } catch (err: any) {
       toast.error(err.message || "Impossible d'enregistrer votre tentative.");
+      // Keep a retry action available even if the learner is not on the last question.
+      setAutoSubmitFailed(true);
     } finally {
       setSaving(false);
     }
-  };
+  }, [user, quiz, sessionId, saving, expiresAt, serverOffset, answers, refreshProfile]);
+
+  useEffect(() => {
+    if (started && sessionId && remainingSeconds === 0 && !showResults && !saving && !autoSubmitTriggered.current) {
+      autoSubmitTriggered.current = true;
+      void handleFinish();
+    }
+  }, [started, sessionId, remainingSeconds, showResults, saving, handleFinish]);
 
   if (loading) {
     return (
@@ -139,7 +232,7 @@ export default function QuizTakePage() {
               </span>
             </div>
             {totalQ > 0 ? (
-              <Button size="lg" onClick={() => setStarted(true)}>Commencer le QCM</Button>
+              <Button size="lg" onClick={startAttempt} disabled={starting}>{starting ? "Préparation..." : "Commencer le QCM"}</Button>
             ) : (
               <p className="text-muted-foreground">Ce QCM n'a pas encore de questions.</p>
             )}
@@ -216,7 +309,7 @@ export default function QuizTakePage() {
       <div className="max-w-2xl mx-auto space-y-6 animate-fade-in">
         <div className="flex items-center justify-between">
           <p className="text-sm text-muted-foreground">Question {currentQ + 1}/{totalQ}</p>
-          <p className="text-sm text-muted-foreground flex items-center gap-1"><Clock className="w-4 h-4" /> {quiz.duration} min</p>
+          <p className={cn("text-sm flex items-center gap-1 font-semibold", remainingSeconds <= 60 ? "text-destructive" : "text-muted-foreground")}><Clock className="w-4 h-4" /> {Math.floor(remainingSeconds / 60).toString().padStart(2,"0")}:{(remainingSeconds % 60).toString().padStart(2,"0")}</p>
         </div>
         <Progress value={progress} className="h-2" />
 
@@ -254,13 +347,24 @@ export default function QuizTakePage() {
           </div>
         </div>
 
+        {autoSubmitFailed && (
+          <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <p className="text-sm text-destructive">
+              L'enregistrement de votre tentative a échoué. Vérifiez votre connexion puis réessayez.
+            </p>
+            <Button onClick={() => { autoSubmitTriggered.current = true; void handleFinish(); }} disabled={saving}>
+              {saving ? "Enregistrement..." : "Réessayer l'enregistrement"}
+            </Button>
+          </div>
+        )}
+
         <div className="flex justify-between">
           <Button variant="outline" disabled={currentQ === 0} onClick={() => setCurrentQ(c => c - 1)}>Précédent</Button>
           {currentQ < totalQ - 1 ? (
             <Button onClick={() => setCurrentQ(c => c + 1)}>Suivant</Button>
           ) : (
-            <Button onClick={handleFinish} disabled={saving}>
-              {saving ? "Enregistrement..." : "Terminer"}
+            <Button onClick={() => { autoSubmitTriggered.current = true; void handleFinish(); }} disabled={saving}>
+              {saving ? "Enregistrement..." : remainingSeconds <= 0 ? (autoSubmitFailed ? "Réessayer l'enregistrement" : "Temps écoulé") : "Terminer"}
             </Button>
           )}
         </div>
